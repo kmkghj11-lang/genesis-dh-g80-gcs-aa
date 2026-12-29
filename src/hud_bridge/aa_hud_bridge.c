@@ -2304,7 +2304,7 @@ static void aa_hud_bridge_init(void) {
     char buf[160];
     char *p = put_ts(buf);
     i32 pid = sys0(__NR_getpid);
-    p = put_str(p, "BRIDGE_V49_LOADED pid=");
+    p = put_str(p, "BRIDGE_V50_SNIFFER_LOADED pid=");
     p = put_i32(p, pid);
     p = put_char(p, '\n');
     log_line(buf, (i32)(p - buf));
@@ -4153,6 +4153,67 @@ i32 write(i32 fd, const void *buf, u32 count) {
 
 /* 10. Intercept AppProjection LgeDBus_CANTPSendMsg 0x490/0x4F4 -> iPod 0x48F (opcode 0x01)
  *     Uses real libdbus iterators when present; NEVER calls new_method_return with serial==0! */
+/* CP-HUD-SNIFFER: log non-0x490/0x4F4 LgeDBus_CANTPSendMsg payloads & interesting D-Bus members */
+static i32 sniffer_str_contains_ci(const char *hay, const char *needle) {
+    if (!hay || !needle) return 0;
+    for (i32 i = 0; hay[i]; i++) {
+        i32 j = 0;
+        while (needle[j]) {
+            char a = hay[i + j];
+            char b = needle[j];
+            if (!a) return 0;
+            if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+            if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
+            if (a != b) break;
+            j++;
+        }
+        if (!needle[j]) return 1;
+    }
+    return 0;
+}
+
+static void sniffer_log_dbus_msg(void *msg) {
+    if (!msg || !g_blk_get_member) return;
+    const char *m = g_blk_get_member(msg);
+    if (!m) return;
+
+    if (str_eq(m, "LgeDBus_CANTPSendMsg")) {
+        if (g_blk_iter_init && g_blk_iter_get_type && g_blk_iter_recurse && g_blk_iter_get_fixed) {
+            u8 iter[128] __attribute__((aligned(16)));
+            u8 sub[128]  __attribute__((aligned(16)));
+            zero_bytes(iter, sizeof(iter));
+            zero_bytes(sub, sizeof(sub));
+            if (g_blk_iter_init(msg, iter) && g_blk_iter_get_type(iter) == (i32)'a') {
+                g_blk_iter_recurse(iter, sub);
+                if (g_blk_iter_get_type(sub) == (i32)'y') {
+                    const u8 *arr = 0;
+                    i32 n = 0;
+                    g_blk_iter_get_fixed(sub, &arr, &n);
+                    if (arr && n >= 2 && !(arr[0] == 0x04U && (arr[1] == 0x90U || arr[1] == 0xF4U))) {
+                        log_raw_hex("SNIFF_CANTP", arr, n);
+                    }
+                }
+            }
+        }
+        return;
+    }
+
+    if (sniffer_str_contains_ci(m, "navi") ||
+        sniffer_str_contains_ci(m, "route") ||
+        sniffer_str_contains_ci(m, "tbt") ||
+        sniffer_str_contains_ci(m, "cluster") ||
+        sniffer_str_contains_ci(m, "carplay") ||
+        sniffer_str_contains_ci(m, "iap2") ||
+        sniffer_str_contains_ci(m, "hud")) {
+        char buf[192];
+        char *p = put_ts(buf);
+        p = put_str(p, "SNIFF_DBUS member=");
+        for (i32 k = 0; m[k] && k < 120; k++) p = put_char(p, m[k]);
+        p = put_char(p, '\n');
+        log_line(buf, (i32)(p - buf));
+    }
+}
+
 static i32 inspect_cantp_media_msg(void *msg, const u8 **arr_out, i32 *len_out) {
     *arr_out = 0;
     *len_out = 0;
@@ -4184,6 +4245,7 @@ static i32 inspect_cantp_media_msg(void *msg, const u8 **arr_out, i32 *len_out) 
 
 void *dbus_connection_send_with_reply_and_block(void *conn, void *msg, i32 timeout_ms, void *error) {
     resolve_blk_dbus_syms();
+    if (msg) sniffer_log_dbus_msg(msg);
     const u8 *arr = 0;
     i32 n = 0;
     if (msg && inspect_cantp_media_msg(msg, &arr, &n)) {
