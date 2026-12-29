@@ -2304,7 +2304,7 @@ static void aa_hud_bridge_init(void) {
     char buf[160];
     char *p = put_ts(buf);
     i32 pid = sys0(__NR_getpid);
-    p = put_str(p, "BRIDGE_V50_SNIFFER_LOADED pid=");
+    p = put_str(p, "BRIDGE_V49_LOADED_SNIFFER pid=");
     p = put_i32(p, pid);
     p = put_char(p, '\n');
     log_line(buf, (i32)(p - buf));
